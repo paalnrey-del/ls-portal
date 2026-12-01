@@ -121,7 +121,9 @@ export function PartnerBoard({
 
   // Их «Оценки клиентов» (partner-reference.js): отзывы того же города за
   // период доски.
-  const canReviews = anCan(useAdminAccess()?.analytics, "reviews");
+  const analytics = useAdminAccess()?.analytics;
+  const canReviews = anCan(analytics, "reviews");
+  const canMarketing = anCan(analytics, "mkt.ls");
 
   const be = summary.breakEven;
 
@@ -168,15 +170,17 @@ export function PartnerBoard({
             </Link>
           </Button>
         )}
-        <Button variant="outline" asChild className="toolbar-full">
-          <Link
-            to="/analytics/crm/marketing/lady-stretch"
-            search={{ city: city || undefined, month: payload.start.slice(0, 7) }}
-          >
-            <ExternalLink />
-            Маркетинговый отчет
-          </Link>
-        </Button>
+        {canMarketing && (
+          <Button variant="outline" asChild className="toolbar-full">
+            <Link
+              to="/analytics/crm/marketing/lady-stretch"
+              search={{ city: city || undefined, month: payload.start.slice(0, 7) }}
+            >
+              <ExternalLink />
+              Маркетинговый отчет
+            </Link>
+          </Button>
+        )}
       </TableToolbar>
 
       <div
