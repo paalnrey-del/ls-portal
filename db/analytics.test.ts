@@ -3954,6 +3954,140 @@ describe.skipIf(!url)("аналитика: фундамент (база)", () =>
     });
   });
 
+  test("FitBase: партнёр видит только свои города и студии во всех отчётах и выгрузке", async () => {
+    await scenario(async (tx) => {
+      const reports = [
+        "an.fb.revenue",
+        "an.fb.sales",
+        "an.fb.marketing",
+        "an.fb.attendance",
+        "an.fb.trials",
+      ];
+      const partner = await person(tx, "Партнёр ограниченных отчётов", ["an.partner", ...reports]);
+      const cityOnly = await person(tx, "Партнёр города", ["an.partner", ...reports]);
+      const empty = await person(tx, "Партнёр без городов", ["an.partner", ...reports]);
+      const studioOnly = await person(tx, "Партнёр только FitBase", reports);
+      const stale = await person(tx, "Изменённое подключение", reports);
+      const conflict = await person(tx, "Разные назначения", ["an.partner", ...reports]);
+      const staff = await person(tx, "Сетевой аналитик", reports);
+      const admin = await person(tx, "Админ ограниченных отчётов", ["an.admin"]);
+      const noReport = await person(tx, "Нет отчётов FitBase", ["an.partner"]);
+      await asServer(tx);
+      for (const uid of [partner, cityOnly, conflict]) {
+        await tx`insert into an_partner_cities values (${uid}, 'Абакан')`;
+      }
+      const ids: number[] = [];
+      for (const [name, city, club] of [
+        ["Своя", "Абакан", "1"],
+        ["Чужая", "Самара", "2"],
+        ["Соседняя", "Абакан", "3"],
+      ]) {
+        const [{ id }] = await tx`insert into an_fb_connections (name, brand, city, domain, club_id)
+          values (${name}, 'Lady Stretch', ${city}, 'scope-test', ${club}) returning id`;
+        ids.push(Number(id));
+        await tx`insert into an_fb_revenue_daily values (${id}, '2026-10-05', 100)`;
+        await tx`insert into an_fb_sales values (${id}, 'contract', 'client', 1791200000, 100, 100)`;
+        await tx`insert into an_fb_history values (${id}, 'contract', 'client', 1791200000, 100)`;
+        await tx`insert into an_fb_payments values (${id}, 'purchase', 'pay', 'contract', 'client', 1791200000, '2026-10-05', 100)`;
+        await tx`insert into an_fb_leads values (${id}, 'lead', 'client', 1791200000, '1', '1')`;
+        await tx`insert into an_fb_events values (${id}, 'event', '2026-10-05', 1791200000, '1', ${name}, false)`;
+        await tx`insert into an_fb_records values (${id}, 'trial', 'event', 'client', '3'), (${id}, 'unknown', 'event', 'other', '3')`;
+        await tx`insert into an_fb_trial_products values (${id}, 'registration', 'trial', 'Пробное', 1)`;
+      }
+      const [own, foreign, neighbor] = ids;
+      for (const uid of [partner, studioOnly]) {
+        await tx`insert into an_fb_user_studios values (${uid}, ${own}, 'scope-test', '1')`;
+      }
+      await tx`insert into an_fb_user_studios values (${stale}, ${own}, 'old-domain', '1'),
+        (${conflict}, ${foreign}, 'scope-test', '2')`;
+      for (const [city, key] of [
+        ["Абакан", "scope-own"],
+        ["Самара", "scope-other"],
+      ]) {
+        const [{ id }] = await tx`insert into an_vk_accounts (name, vk_account_id, city, brand)
+          values (${key}, ${key}, ${city}, 'Lady Stretch') returning id`;
+        await tx`insert into an_vk_daily_stats (account_id, vk_plan_id, stat_date, spent)
+          values (${id}, '1', '2026-10-05', 100)`;
+      }
+      await tx`update an_fb_batch set active = true, payload = '{"message":"Чужая студия"}'`;
+      const byId = (rows: unknown[][]) => [...new Set(rows.map((r) => Number(r[0])))].sort();
+      const connections = (rows: { id: number }[]) => rows.map((r) => Number(r.id)).sort();
+      for (const [uid, expected] of [
+        [partner, [own]],
+        [studioOnly, [own]],
+        [cityOnly, [own, neighbor]],
+        [empty, []],
+        [stale, []],
+        [conflict, []],
+        [staff, ids],
+        [admin, ids],
+      ] as [string, number[]][]) {
+        await as(tx, uid);
+        const want = [...expected].sort();
+        const [{ r }] = await tx`select an_fb_revenue_data('2026-10-01', '2026-10-30') as r`;
+        expect(connections(r.connections)).toEqual(want);
+        expect(byId(r.daily)).toEqual(want);
+        const [{ s }] = await tx`select an_fb_sales_data() as s`;
+        expect(connections(s.connections)).toEqual(want);
+        for (const rows of [s.sales, s.history, s.payments]) expect(byId(rows)).toEqual(want);
+        const [{ m }] =
+          await tx`select an_fb_marketing_data('Lady Stretch', '2026-10-01', '2026-10-30') as m`;
+        expect(connections(m.connections)).toEqual(want);
+        expect(byId(m.leads)).toEqual(want);
+        const expectedCities = want.length
+          ? want.includes(foreign)
+            ? ["Абакан", "Самара"]
+            : ["Абакан"]
+          : [];
+        expect(m.budgets.map((r: unknown[]) => r[0]).sort()).toEqual(expectedCities);
+        const [{ a }] =
+          await tx`select an_fb_attendance_data('2026-10-01', '2026-10-30', '', '', '', '') as a`;
+        expect(connections(a.connections)).toEqual(want);
+        expect(connections(a.selected)).toEqual(want);
+        expect(a.trainings.sort()).toEqual(
+          want.map((id) => (id === own ? "Своя" : id === foreign ? "Чужая" : "Соседняя")).sort(),
+        );
+        const [{ t }] =
+          await tx`select an_fb_trials_data('2026-10-01', '2026-10-30', '', '', '') as t`;
+        expect(connections(t.connections)).toEqual(want);
+        expect(connections(t.selected)).toEqual(want);
+        expect(byId(t.records)).toEqual(want);
+        const [{ v }] =
+          await tx`select an_fb_trials_review('2026-10-01', '2026-10-30', '', '', '', '') as v`;
+        expect(connections(v.connections)).toEqual(want);
+        expect(v.rows.length).toBe(want.length);
+        if (uid !== admin && uid !== staff) expect(t.batch).toBeNull();
+      }
+      // Подмена города/ID в прямой ссылке и CSV не расширяет данные.
+      await as(tx, partner);
+      const [{ a }] =
+        await tx`select an_fb_attendance_data('2026-10-01', '2026-10-30', 'Самара', ${String(foreign)}, '', '') as a`;
+      expect(a.selected).toEqual([]);
+      expect(a.trainings).toEqual([]);
+      const [{ t }] =
+        await tx`select an_fb_trials_data('2026-10-01', '2026-10-30', 'Самара', ${String(foreign)}, '') as t`;
+      expect(t.records).toEqual([]);
+      const [{ v }] =
+        await tx`select an_fb_trials_review('2026-10-01', '2026-10-30', 'Самара', ${String(foreign)}, '', '') as v`;
+      expect(v.rows).toEqual([]);
+      // Право отчёта обязательно даже при назначенных городах.
+      await as(tx, noReport);
+      for (const call of [
+        () => tx`select an_fb_revenue_data('2026-10-01', '2026-10-30')`,
+        () => tx`select an_fb_sales_data()`,
+        () => tx`select an_fb_marketing_data('', '2026-10-01', '2026-10-30')`,
+        () => tx`select an_fb_attendance_data('2026-10-01', '2026-10-30', '', '', '', '')`,
+        () => tx`select an_fb_trials_data('2026-10-01', '2026-10-30', '', '', '')`,
+        () => tx`select an_fb_trials_review('2026-10-01', '2026-10-30', '', '', '', '')`,
+      ])
+        expect(await failure(tx, call)).toContain("an_forbidden");
+      expect(await failure(tx, () => tx`select an_fb_report_ids()`)).toContain("permission denied");
+      await asServer(tx);
+      await tx`set local role anon`;
+      expect(await failure(tx, () => tx`select an_fb_sales_data()`)).toContain("permission denied");
+    });
+  });
+
   test("FitBase: «Мой город · FitBase» — студии человека, город и студия, точка 0, права", async () => {
     await scenario(async (tx) => {
       const admin = await person(tx, "Админ города FitBase", ["an.admin"]);
