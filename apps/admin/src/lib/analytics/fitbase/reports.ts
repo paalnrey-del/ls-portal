@@ -810,8 +810,18 @@ export type FbMarketingRow = {
   duplicate_groups?: { sources: string[]; count: number }[];
 };
 
+const SOURCE_LABEL: Record<string, string> = {
+  community_messages: "Вконтакте Сообщения",
+  lead_forms: "Вконтакте ЛФ НК",
+};
+
 /** Их report(): лиды по городу, источнику и бюджетному типу; повторные заявки клиента — дубли. */
-export function fbMarketingRows(data: FbMarketingData, city: string): FbMarketingRow[] {
+export function fbMarketingRows(
+  data: FbMarketingData,
+  city: string,
+  sources?: readonly string[],
+): FbMarketingRow[] {
+  const selected = new Set(sources);
   const canonical = fbCanonicalCity(data.brand, city);
   const connections = new Map(
     data.connections
@@ -854,6 +864,7 @@ export function fbMarketingRows(data: FbMarketingData, city: string): FbMarketin
     const bucket = rawBucket === undefined ? "none" : String(rawBucket);
     if (bucket === "community_messages") source = "VK · сообщения";
     else if (bucket === "lead_forms") source = "VK · лид-формы";
+    if (selected.size && !selected.has(SOURCE_LABEL[bucket] ?? source)) continue;
     const key = `${c.domain}\u0000${c.club_id}\u0000${clientKey}`;
     const item: Item = {
       city: c.city,
@@ -970,10 +981,6 @@ export const fbMarketingMoney = (n: number | null) => (n === null ? "—" : `${f
 /** Их display_rate: «—» при нулевой базе, иначе f"{a / b:.0%}". */
 export const fbMarketingRate = (a: number, b: number) => (!b ? "—" : fbPercent(a / b, 0));
 
-const SOURCE_LABEL: Record<string, string> = {
-  community_messages: "Вконтакте Сообщения",
-  lead_forms: "Вконтакте ЛФ НК",
-};
 const DUPLICATE_LABEL: Record<string, string> = {
   "VK · сообщения": "ВКонтакте Сообщения",
   "VK · лид-формы": "ВКонтакте ЛФ НК",
@@ -1033,14 +1040,20 @@ export type FbMarketingCity = {
 };
 
 /** Их fitbase_report_page: карточки городов направления. */
-export function fbMarketingCities(data: FbMarketingData, city: string): FbMarketingCity[] {
-  const rows = fbMarketingRows(data, city);
+export function fbMarketingCities(
+  data: FbMarketingData,
+  city: string,
+  sources?: readonly string[],
+): FbMarketingCity[] {
+  const rows = fbMarketingRows(data, city, sources);
   const budgets = fbMarketingBudgets(data, city);
   const brandConnections = data.connections.filter((c) => c.brand === data.brand);
   const names = [
     ...new Set([
       ...rows.map((r) => r.city),
-      ...brandConnections.filter((c) => !city || c.city === city).map((c) => c.city),
+      ...(sources?.length
+        ? []
+        : brandConnections.filter((c) => !city || c.city === city).map((c) => c.city)),
     ]),
   ].sort(codeSort);
   return names.map((name) => {

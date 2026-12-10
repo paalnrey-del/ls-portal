@@ -268,4 +268,21 @@ describe("FitBase: «Маркетинговый отчёт» (их report)", () 
     });
     expect(c.duplicates).toEqual([{ names: "ВКонтакте Сообщения / Сайт", count: 1 }]);
   });
+
+  test("по выбранным каналам пересчитываются плашки, бюджет, конверсии и дубли", () => {
+    const [filtered] = fbMarketingCities(data, "", ["Вконтакте Сообщения", "Без источника"]);
+    expect(filtered.channels.map((channel) => channel.source)).toEqual([
+      "Вконтакте Сообщения",
+      "Без источника",
+    ]);
+    expect(filtered.overview).toEqual({ leads: "3", booked: "1", attended: "0", paid: "0" });
+    expect(filtered.total).toMatchObject({ budget: "9 149 ₽", leads: "3", lead_booked: "33%" });
+    expect(filtered.duplicates).toEqual([]);
+
+    const [site] = fbMarketingCities(data, "", ["Сайт"]);
+    expect(site.overview).toEqual({ leads: "1", booked: "1", attended: "1", paid: "1" });
+    expect(site.total).toMatchObject({ budget: "—", leads: "1", lead_paid: "100%" });
+    expect(fbMarketingCities(data, "", ["Недоступный источник"])).toEqual([]);
+    expect(fbMarketingCities(data, "", [])).toEqual(fbMarketingCities(data, ""));
+  });
 });

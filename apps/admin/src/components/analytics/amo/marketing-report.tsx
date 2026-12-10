@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 import { AdminShell } from "@/components/admin-shell";
+import { MarketingSourceFilter } from "@/components/analytics/marketing-source-filter";
 import { AnalyticsMktBodySkeleton } from "@/components/page-skeletons";
 import { TableToolbar, ToolbarReset } from "@/components/table-toolbar";
 import { FieldHint } from "@/components/ui/field-hint";
@@ -68,10 +69,13 @@ export function MarketingReport({
       result,
     }),
   );
-  const groups = data ? mktGroups(data) : [];
-  const kpis = data ? mktKpis(data.rows) : [];
+  const selected = new Set(search.sources);
+  const allRows = data?.rows ?? [];
+  const rows = selected.size ? allRows.filter((row) => selected.has(row.source)) : allRows;
+  const groups = data ? mktGroups({ ...data, rows }) : [];
+  const kpis = data ? mktKpis(rows) : [];
   const months = data ? (data.months.length ? data.months : [data.month]) : [];
-  const filtered = !!(search.month || search.city || search.partner);
+  const filtered = !!(search.month || search.city || search.partner || selected.size);
 
   return (
     <AdminShell title={title}>
@@ -133,6 +137,11 @@ export function MarketingReport({
               </SelectContent>
             </Select>
           )}
+          <MarketingSourceFilter
+            sources={allRows.map((row) => row.source)}
+            value={search.sources}
+            onChange={(sources) => onSearch({ sources })}
+          />
           <SegmentedControl
             aria-label="Дата результата"
             value={result}
@@ -141,7 +150,14 @@ export function MarketingReport({
           />
           <ToolbarReset
             active={filtered}
-            onReset={() => onSearch({ month: undefined, city: undefined, partner: undefined })}
+            onReset={() =>
+              onSearch({
+                month: undefined,
+                city: undefined,
+                partner: undefined,
+                sources: undefined,
+              })
+            }
           />
         </TableToolbar>
         {data && (
@@ -163,7 +179,9 @@ export function MarketingReport({
             </div>
             {groups.length === 0 ? (
               <section className="rounded-lg border bg-background p-6 text-sm text-muted-foreground">
-                {MKT_TEXT.empty}
+                {selected.size && data.rows.length
+                  ? "Нет данных по выбранным источникам."
+                  : MKT_TEXT.empty}
               </section>
             ) : (
               groups.map((g) => <CityBlock key={g.key} g={g} />)

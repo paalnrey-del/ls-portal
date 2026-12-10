@@ -7,6 +7,7 @@
  * что у них считала страница, с их округлением.
  */
 import type { AnNeed } from "../access";
+import { validateMarketingSources } from "../marketing-sources";
 import { pyRound } from "../onec-reports/payload";
 import { casefold, strip } from "../onec/rules";
 import { wholeMoney } from "../vk/register";
@@ -19,11 +20,12 @@ export type MktBrand = (typeof MKT_BRANDS)[number]["brand"];
 
 export type MktResult = "first" | "today";
 
-/** Адрес отчёта: месяц, город, партнёр, режим результата (их параметры формы). */
+/** Адрес отчёта: месяц, город, партнёр, источники и режим результата. */
 export type MktSearch = {
   month?: string;
   city?: string;
   partner?: string;
+  sources?: string[];
   result?: MktResult;
 };
 
@@ -33,6 +35,7 @@ export function validateMktSearch(s: Record<string, unknown>): MktSearch {
     month: typeof s.month === "string" && /^\d{4}-\d{2}$/.test(s.month) ? s.month : undefined,
     city: str(s.city),
     partner: str(s.partner),
+    sources: validateMarketingSources(s.sources),
     result: s.result === "first" ? "first" : undefined,
   };
 }
