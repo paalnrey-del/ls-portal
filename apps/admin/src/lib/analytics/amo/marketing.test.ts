@@ -8,6 +8,7 @@ import {
   mktQualificationText,
   mktRate,
   mktSourceBudget,
+  validateMktSearch,
   MKT_TEXT,
   type MktRow,
 } from "./marketing";
@@ -52,6 +53,14 @@ describe("подписи — как f-строки Python", () => {
     expect(mktQualificationText([])).toContain("основанием для закрытия: не выбраны.");
     expect(mktQualificationText(undefined)).toContain("не выбраны.");
   });
+});
+
+test("адрес отчёта сохраняет несколько источников без повторов", () => {
+  expect(
+    validateMktSearch({ sources: ["Сайт", "Авито, реклама", "Сайт", null, ""] }).sources,
+  ).toEqual(["Сайт", "Авито, реклама"]);
+  expect(validateMktSearch({ sources: "Сайт" }).sources).toBeUndefined();
+  expect(validateMktSearch({ sources: [] }).sources).toBeUndefined();
 });
 
 describe("бюджет канала — их source_budget", () => {
