@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { MapPin } from "lucide-react";
 
 import { AdminShell } from "@/components/admin-shell";
+import { MarketingSourceFilter } from "@/components/analytics/marketing-source-filter";
 import { DateRangeFilter, type DateRange } from "@/components/date-range-filter";
 import {
   AnalyticsFbMarketingBodySkeleton,
@@ -40,11 +41,18 @@ import {
 } from "@/lib/analytics/fitbase/reports";
 import { FB_BRANDS } from "@/lib/analytics/fitbase/rules";
 import { AN_TITLES } from "@/lib/analytics/labels";
+import { validateMarketingSources } from "@/lib/analytics/marketing-sources";
 import { cn } from "@/lib/utils";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
-type MarketingSearch = { from?: string; to?: string; brand?: string; city?: string };
+type MarketingSearch = {
+  from?: string;
+  to?: string;
+  brand?: string;
+  city?: string;
+  sources?: string[];
+};
 
 export const Route = createFileRoute("/_authenticated/analytics/fitbase/marketing")({
   head: () => ({ meta: [{ title: "Маркетинговый отчёт FitBase — Аналитика — LadyFitPro" }] }),
@@ -55,6 +63,7 @@ export const Route = createFileRoute("/_authenticated/analytics/fitbase/marketin
       ? (s.brand as string)
       : undefined,
     city: typeof s.city === "string" && s.city.trim() ? s.city.slice(0, 200) : undefined,
+    sources: validateMarketingSources(s.sources),
   }),
   pendingComponent: AnalyticsFbMarketingPageSkeleton,
   component: AnalyticsFbMarketingPage,
@@ -107,7 +116,12 @@ function AnalyticsFbMarketingPage() {
     enabled: valid,
   });
   const [draft, setDraft] = useState<DateRange | undefined>(undefined);
-  const cities = useMemo(() => (data ? fbMarketingCities(data, city) : []), [data, city]);
+  const allCities = useMemo(() => (data ? fbMarketingCities(data, city) : []), [data, city]);
+  const sources = search.sources;
+  const cities = useMemo(
+    () => (data && sources?.length ? fbMarketingCities(data, city, sources) : allCities),
+    [allCities, data, city, sources],
+  );
   const brand = data?.brand ?? search.brand ?? "Lady Stretch";
   const cityOptions = data
     ? [...new Set(data.connections.filter((c) => c.brand === brand).map((c) => c.city))].sort(
@@ -161,6 +175,11 @@ function AnalyticsFbMarketingPage() {
               ))}
             </SelectContent>
           </Select>
+          <MarketingSourceFilter
+            sources={allCities.flatMap((c) => c.channels.map((channel) => channel.source))}
+            value={sources}
+            onChange={(sources) => set({ sources })}
+          />
         </TableToolbar>
         {!valid ? (
           <InfoNote variant="warning">
@@ -178,10 +197,16 @@ function AnalyticsFbMarketingPage() {
               cities.map((c) => <CityCard key={c.city} c={c} />)
             ) : (
               <section className="rounded-lg border bg-background p-6 text-center">
-                <h2 className="font-semibold">Нет данных за выбранный период</h2>
-                <p className="text-sm text-muted-foreground">
-                  Обновите данные подключённых студий и проверьте период.
-                </p>
+                <h2 className="font-semibold">
+                  {sources?.length && allCities.length
+                    ? "Нет данных по выбранным источникам"
+                    : "Нет данных за выбранный период"}
+                </h2>
+                {!sources?.length && (
+                  <p className="text-sm text-muted-foreground">
+                    Обновите данные подключённых студий и проверьте период.
+                  </p>
+                )}
               </section>
             )}
           </div>
