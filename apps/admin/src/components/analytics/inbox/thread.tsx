@@ -8,12 +8,13 @@ import { ListItemButton } from "@/components/ui/list-item-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Textarea } from "@/components/ui/textarea";
-import { inboxTemplatesQuery, type InboxThread } from "@/lib/analytics/inbox/data";
+import { Star } from "lucide-react";
+import { toast } from "sonner";
+import { prepareImages } from "@/lib/analytics/inbox/images";
+import { inboxRpc, inboxTemplatesQuery, type InboxThread } from "@/lib/analytics/inbox/data";
 import { sendInboxReply } from "@/lib/analytics/inbox.functions";
 import {
   INBOX_EMOJI,
-  INBOX_MAX_IMAGE_BYTES,
-  INBOX_MAX_IMAGES,
   INBOX_REPLY_MAX,
   INBOX_SEND_TEXT,
   inboxCustomerName,
@@ -26,6 +27,7 @@ import { cn } from "@/lib/utils";
 export type InboxLinkSearch = {
   community?: number;
   unread?: 1;
+  favorites?: 1;
   q?: string;
   dialog?: number;
   before?: number;
@@ -58,6 +60,28 @@ export function InboxThreadView({
 }) {
   const d = thread.dialog;
   const name = inboxCustomerName(d);
+  const [city, setCity] = useState(d.partner_city);
+  const change = async (action: "favorite" | "city" | "incoming") => {
+    try {
+      if (action === "incoming")
+        await inboxRpc("an_inbox_demo_message", {
+          p_dialog: d.id,
+          p_incoming: true,
+          p_body: "",
+          p_images: 0,
+        });
+      else
+        await inboxRpc("an_inbox_flag", {
+          p_dialog: d.id,
+          p_favorite: action === "favorite" ? !d.favorite : null,
+          p_city: action === "city" ? city.trim() : null,
+        });
+      await onSent();
+      if (action === "city") toast.success("Город сохранён");
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  };
   const messages = thread.messages;
   const newest = messages.at(-1)?.id ?? null;
   const shownNewest = useRef<number | null>(null);
@@ -93,15 +117,56 @@ export function InboxThreadView({
           <h2 className="truncate text-lg font-semibold">{name}</h2>
           <p className="text-sm text-muted-foreground">
             {d.community_name} ·{" "}
-            <a
-              className="text-brand-on-light underline-offset-2 hover:underline"
-              href={`https://vk.com/id${d.customer_vk_id || d.peer_id}`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Открыть профиль VK
-            </a>
+            {d.is_demo ? (
+              "Без отправки в VK"
+            ) : (
+              <a
+                className="text-brand-on-light underline-offset-2 hover:underline"
+                href={`https://vk.com/id${d.customer_vk_id || d.peer_id}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Открыть профиль VK
+              </a>
+            )}
           </p>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {d.is_partner && (
+            <form
+              className="flex flex-wrap gap-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void change("city");
+              }}
+            >
+              <input
+                value={city}
+                placeholder="Город партнёра"
+                aria-label="Город партнёра"
+                maxLength={80}
+                className="w-40 rounded-md border px-2 text-sm"
+                onChange={(e) => setCity(e.target.value)}
+              />
+              <Button size="sm" variant="outline" type="submit">
+                Сохранить
+              </Button>
+            </form>
+          )}
+          {d.is_demo && (
+            <Button size="sm" variant="outline" onClick={() => void change("incoming")}>
+              Тестовое входящее
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            aria-pressed={d.favorite}
+            aria-label={d.favorite ? "Убрать из избранного" : "В избранное"}
+            onClick={() => void change("favorite")}
+          >
+            <Star className={d.favorite ? "fill-amber-400 text-amber-600" : ""} />
+          </Button>
         </div>
         {notice && (
           <Button
@@ -193,7 +258,14 @@ export function InboxThreadView({
           <p className="text-sm text-muted-foreground">Сообщения этого диалога появятся здесь.</p>
         )}
       </div>
-      <Composer key={d.id} dialogId={d.id} sendingRef={sendingRef} onSent={onSent} />
+      <Composer
+        community={d.community_id}
+        demo={d.is_demo}
+        key={d.id}
+        dialogId={d.id}
+        sendingRef={sendingRef}
+        onSent={onSent}
+      />
     </section>
   );
 }
@@ -212,11 +284,15 @@ function HistoryLink({ search, children }: { search: InboxLinkSearch; children: 
 
 /** Их форма ответа: текст до 4000, шаблон, смайлики, до 4 картинок JPG/PNG. */
 function Composer({
+  community,
+  demo,
   dialogId,
   sendingRef,
   onSent,
 }: {
   dialogId: number;
+  community: number;
+  demo: boolean;
   sendingRef: React.MutableRefObject<boolean>;
   onSent: () => Promise<void>;
 }) {
@@ -225,6 +301,7 @@ function Composer({
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
   const [error, setError] = useState("");
+  const [preparing, setPreparing] = useState(false);
   const [sending, setSending] = useState(false);
   const [templateTitle, setTemplateTitle] = useState("Выберите шаблон");
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -264,24 +341,24 @@ function Composer({
     return true;
   };
 
-  const pickFiles = (list: FileList | null) => {
-    const images = [...(list ?? [])];
+  const pickFiles = async (input: HTMLInputElement) => {
+    const filesToAdd = Array.from(input.files ?? []);
+    input.value = "";
+    if (!filesToAdd.length || preparing || sendingRef.current) return;
     setError("");
-    if (
-      images.length > INBOX_MAX_IMAGES ||
-      images.reduce((s, f) => s + f.size, 0) > INBOX_MAX_IMAGE_BYTES ||
-      images.some((f) => !["image/jpeg", "image/png"].includes(f.type))
-    ) {
-      setFiles([]);
-      setError("Выберите до 4 JPG или PNG общим размером до 8 МБ.");
-      return;
+    setPreparing(true);
+    try {
+      setFiles(await prepareImages(files, filesToAdd));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setPreparing(false);
     }
-    setFiles(images);
   };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (sendingRef.current) return;
+    if (sendingRef.current || preparing) return;
     if (!text.trim() && !files.length) {
       setError(INBOX_SEND_TEXT.empty);
       return;
@@ -298,7 +375,14 @@ function Composer({
     setSending(true);
     setError("");
     try {
-      await sendInboxReply({ data: form });
+      if (demo)
+        await inboxRpc("an_inbox_demo_message", {
+          p_dialog: dialogId,
+          p_incoming: false,
+          p_body: text,
+          p_images: files.length,
+        });
+      else await sendInboxReply({ data: form });
       setText("");
       setFiles([]);
       if (fileInput.current) fileInput.current.value = "";
@@ -312,7 +396,9 @@ function Composer({
     }
   };
 
-  const templates = tpl?.templates ?? [];
+  const templates = (tpl?.templates ?? []).filter(
+    (t) => t.visibility === "shared" || !t.community_ids || t.community_ids.includes(community),
+  );
   const groups = (
     [
       ["shared", "Общие шаблоны"],
@@ -321,19 +407,25 @@ function Composer({
   )
     .map(([v, label]) => [label, templates.filter((t) => t.visibility === v)] as const)
     .filter(([, list]) => list.length);
-  const canSend = !sending && (!!text.trim() || files.length > 0) && text.length <= INBOX_REPLY_MAX;
+  const canSend =
+    !preparing && !sending && (!!text.trim() || files.length > 0) && text.length <= INBOX_REPLY_MAX;
 
   return (
     <form className="space-y-2 border-t p-3" onSubmit={(e) => void submit(e)}>
       <input
         ref={fileInput}
         type="file"
-        accept="image/jpeg,image/png"
+        accept="image/jpeg,image/png,image/webp,.heic,.heif"
+        disabled={preparing || sending}
         multiple
         hidden
         aria-label="Выбрать картинки"
-        onChange={(e) => pickFiles(e.target.files)}
+        onChange={(e) => void pickFiles(e.target)}
       />
+      {preparing && <p className="text-xs">Подготовка фото…</p>}
+      {demo && files.length > 0 && (
+        <p className="text-xs">В тестовой истории сохранится только количество фото.</p>
+      )}
       {previews.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {previews.map((u, i) => (
@@ -347,7 +439,7 @@ function Composer({
           <Button
             variant="outline"
             size="sm"
-            disabled={sending}
+            disabled={sending || preparing}
             onClick={() => {
               setFiles([]);
               if (fileInput.current) fileInput.current.value = "";
@@ -362,7 +454,7 @@ function Composer({
         value={text}
         maxLength={INBOX_REPLY_MAX}
         rows={2}
-        disabled={sending}
+        disabled={sending || preparing}
         placeholder="Введите текст сообщения..."
         aria-label="Текст ответа"
         onChange={(e) => setText(e.target.value)}
@@ -380,7 +472,7 @@ function Composer({
               <Button
                 variant="outline"
                 size="sm"
-                disabled={sending}
+                disabled={sending || preparing}
                 onClick={() => {
                   const el = area.current;
                   range.current = {
@@ -437,7 +529,7 @@ function Composer({
                 className="size-8"
                 aria-label="Выбрать смайлик"
                 title="Смайлики"
-                disabled={sending}
+                disabled={sending || preparing}
                 onClick={() => {
                   const el = area.current;
                   range.current = {
@@ -487,7 +579,7 @@ function Composer({
             className="size-8"
             aria-label="Прикрепить картинку"
             title="Прикрепить картинку: до 4 JPG или PNG, всего до 8 МБ"
-            disabled={sending}
+            disabled={sending || preparing}
             onClick={() => fileInput.current?.click()}
           >
             <ImagePlus />
