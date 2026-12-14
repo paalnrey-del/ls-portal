@@ -185,7 +185,7 @@ export function InboxThreadView({
       </header>
       <div
         ref={messagesRef}
-        className="min-h-72 flex-1 space-y-3 overflow-y-auto bg-muted/30 px-3 py-4 sm:px-4"
+        className="min-h-60 flex-1 space-y-3 lg:min-h-32 overflow-y-auto bg-muted/30 px-3 py-4 sm:px-4"
         onScroll={(e) => {
           wasNearBottom.current = nearBottom(e.currentTarget);
           if (wasNearBottom.current) setNotice(false);
@@ -383,6 +383,7 @@ function Composer({
           p_images: files.length,
         });
       else await sendInboxReply({ data: form });
+      setTemplateTitle("Выберите шаблон");
       setText("");
       setFiles([]);
       if (fileInput.current) fileInput.current.value = "";
@@ -411,7 +412,7 @@ function Composer({
     !preparing && !sending && (!!text.trim() || files.length > 0) && text.length <= INBOX_REPLY_MAX;
 
   return (
-    <form className="space-y-2 border-t p-3" onSubmit={(e) => void submit(e)}>
+    <form className="space-y-2 border-t p-3 pb-16" onSubmit={(e) => void submit(e)}>
       <input
         ref={fileInput}
         type="file"
@@ -482,7 +483,7 @@ function Composer({
                 }}
               >
                 <FileText />
-                <span className="max-w-40 truncate">{templateTitle}</span>
+                <span className="max-w-32 truncate">{templateTitle}</span>
               </Button>
             </PopoverTrigger>
             <PopoverContent align="start" side="top" className="max-h-72 w-72 overflow-y-auto p-1">
@@ -578,7 +579,7 @@ function Composer({
             size="icon"
             className="size-8"
             aria-label="Прикрепить картинку"
-            title="Прикрепить картинку: до 4 JPG или PNG, всего до 8 МБ"
+            title="До 4 фото JPG, PNG или WebP, после обработки до 8 МБ"
             disabled={sending || preparing}
             onClick={() => fileInput.current?.click()}
           >
@@ -591,7 +592,7 @@ function Composer({
           </span>
           <Button type="submit" disabled={!canSend} aria-busy={sending}>
             {sending ? <Loader2 className="animate-spin" /> : <Send />}
-            {sending ? "Отправляем..." : "Отправить в VK"}
+            {sending ? "Отправляем..." : demo ? "Тестовый ответ" : "Отправить в VK"}
           </Button>
         </div>
       </div>
