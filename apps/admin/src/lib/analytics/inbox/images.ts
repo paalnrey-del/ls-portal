@@ -23,6 +23,7 @@ async function compress(file: File, max: number) {
       [1600, 0.78],
       [1200, 0.68],
       [800, 0.6],
+      [640, 0.55],
     ]) {
       const ratio = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
       canvas.width = Math.max(1, Math.round(img.naturalWidth * ratio));
@@ -44,21 +45,26 @@ async function compress(file: File, max: number) {
 }
 
 export async function prepareImages(current: File[], added: File[]) {
-  const result = [...current];
   if (current.length + added.length > INBOX_MAX_IMAGES)
-    throw new Error("Можно прикрепить до четырёх фото.");
-  let left = INBOX_MAX_IMAGE_BYTES - current.reduce((s, f) => s + f.size, 0);
-  for (const [i, file] of added.entries()) {
+    throw new Error(`Можно прикрепить до ${INBOX_MAX_IMAGES} фото.`);
+  const files = [...current];
+  for (const file of added) {
     if (file.size > 32 * 1024 * 1024) throw new Error("Исходное фото должно быть не больше 32 МБ.");
     const type = imageFormat(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
-    const input = file.type === type ? file : new File([file], file.name, { type });
-    const budget = Math.floor(left / (added.length - i));
-    const out =
-      (type === "image/png" || type === "image/jpeg") && input.size <= budget
-        ? input
-        : await compress(input, budget);
-    result.push(out);
-    left -= out.size;
+    files.push(file.type === type ? file : new File([file], file.name, { type }));
   }
-  return result;
+  // Start with the smallest files. Redistribute unused space and rebalance
+  // earlier selections when more photos arrive. Preserve the selection order.
+  const sorted = files
+    .map((file, index) => ({ file, index }))
+    .sort((a, b) => a.file.size - b.file.size);
+  let left = INBOX_MAX_IMAGE_BYTES;
+  for (const [i, { file, index }] of sorted.entries()) {
+    const budget = Math.floor(left / (sorted.length - i));
+    if (file.size > budget || !["image/png", "image/jpeg"].includes(file.type)) {
+      files[index] = await compress(file, budget);
+    }
+    left -= files[index].size;
+  }
+  return files;
 }

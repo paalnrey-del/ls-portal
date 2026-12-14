@@ -14,6 +14,11 @@ test("Последовательное добавление и сохранен�
   const files = await prepareImages(await prepareImages([], [png]), [png]);
   expect(files.length).toBe(2);
   await expect(prepareImages(files, [new File(["bad"], "b.png")])).rejects.toThrow("JPG");
-  await expect(prepareImages(files, [png, png, png])).rejects.toThrow("четырёх");
+  const ten = await prepareImages(files, Array(8).fill(png));
+  expect(ten.length).toBe(10);
+  expect(await prepareImages([], Array(10).fill(png))).toHaveLength(10);
+  await expect(prepareImages(ten, [png])).rejects.toThrow("10 фото");
+  expect(ten).toHaveLength(10);
+  await expect(prepareImages([], Array(11).fill(png))).rejects.toThrow("10 фото");
   expect(files.length).toBe(2);
 });
