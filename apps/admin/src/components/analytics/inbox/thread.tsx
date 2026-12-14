@@ -15,6 +15,7 @@ import { inboxRpc, inboxTemplatesQuery, type InboxThread } from "@/lib/analytics
 import { sendInboxReply } from "@/lib/analytics/inbox.functions";
 import {
   INBOX_EMOJI,
+  INBOX_MAX_IMAGES,
   INBOX_REPLY_MAX,
   INBOX_SEND_TEXT,
   inboxCustomerName,
@@ -282,7 +283,7 @@ function HistoryLink({ search, children }: { search: InboxLinkSearch; children: 
   );
 }
 
-/** Их форма ответа: текст до 4000, шаблон, смайлики, до 4 картинок JPG/PNG. */
+/** Их форма ответа: текст до 4000, шаблон, смайлики, до 10 картинок JPG/PNG. */
 function Composer({
   community,
   demo,
@@ -424,30 +425,48 @@ function Composer({
         onChange={(e) => void pickFiles(e.target)}
       />
       {preparing && <p className="text-xs">Подготовка фото…</p>}
-      {demo && files.length > 0 && (
-        <p className="text-xs">В тестовой истории сохранится только количество фото.</p>
-      )}
-      {previews.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          {previews.map((u, i) => (
-            <img
-              key={u}
-              src={u}
-              alt={files[i]?.name ?? ""}
-              className="size-16 rounded-md object-cover"
-            />
-          ))}
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={sending || preparing}
-            onClick={() => {
-              setFiles([]);
-              if (fileInput.current) fileInput.current.value = "";
-            }}
-          >
-            Убрать картинки
-          </Button>
+      {files.length > 0 && (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span aria-live="polite">
+              Фото {files.length} из {INBOX_MAX_IMAGES}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={sending || preparing}
+              onClick={() => {
+                setFiles([]);
+                setError("");
+              }}
+            >
+              Убрать все
+            </Button>
+          </div>
+          <div className="grid grid-cols-5 gap-1.5 2xl:grid-cols-10">
+            {previews.map((url, i) => (
+              <div key={url} className="relative min-w-0">
+                <img
+                  src={url}
+                  alt={files[i]?.name ?? ""}
+                  className="h-14 w-full rounded-md object-cover"
+                />
+                <button
+                  type="button"
+                  className="absolute top-0 right-0 flex size-6 items-center justify-center rounded-full bg-black/70 text-base text-white"
+                  aria-label={`Убрать фото ${i + 1}`}
+                  disabled={sending || preparing}
+                  onClick={() => {
+                    setFiles((old) => old.filter((_, idx) => idx !== i));
+                    setError("");
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+          {demo && <p className="text-xs">В тестовой истории сохранится только количество фото.</p>}
         </div>
       )}
       <Textarea
@@ -579,7 +598,7 @@ function Composer({
             size="icon"
             className="size-8"
             aria-label="Прикрепить картинку"
-            title="До 4 фото JPG, PNG или WebP, после обработки до 8 МБ"
+            title={`До ${INBOX_MAX_IMAGES} фото JPG, PNG или WebP, после обработки до 8 МБ`}
             disabled={sending || preparing}
             onClick={() => fileInput.current?.click()}
           >
