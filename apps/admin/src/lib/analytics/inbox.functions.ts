@@ -21,6 +21,7 @@ import {
 } from "./inbox/stats";
 import {
   INBOX_MAX_IMAGE_BYTES,
+  INBOX_MAX_IMAGES,
   INBOX_SEND_TEXT,
   INBOX_TEXT,
   InboxError,
@@ -122,7 +123,7 @@ export const syncInboxSecret = createServerFn({ method: "POST" })
   });
 
 /**
- * Их /admin/vk-inbox/dialogs/<id>/send: текст и до 4 картинок (FormData:
+ * Их /admin/vk-inbox/dialogs/<id>/send: текст и до 10 картинок (FormData:
  * dialog, body, images). Ошибка VK — их текстом; сбой после отправки — «Не
  * удалось подтвердить отправку…» (сообщение могло уйти).
  */
@@ -139,6 +140,7 @@ export const sendInboxReply = createServerFn({ method: "POST" })
     const text = typeof body === "string" ? body : "";
     if (Buffer.byteLength(text, "utf8") > 20_000) throw new Error(INBOX_SEND_TEXT.fieldTooLong);
     const files = data.getAll("images").filter((f): f is File => f instanceof File && f.size > 0);
+    if (files.length > INBOX_MAX_IMAGES) throw new Error(INBOX_SEND_TEXT.images);
     if (files.reduce((s, f) => s + f.size, 0) > INBOX_MAX_IMAGE_BYTES + 80_000)
       throw new Error(INBOX_SEND_TEXT.formTooLarge);
     const images = await Promise.all(
